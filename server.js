@@ -206,6 +206,24 @@ app.get('/api/exam-results', auth, requireDB, async (req, res) => {
 });
 
 // Start server first, then connect DB
+
+// POST /api/admin/save — teacher imports student data
+app.post('/api/admin/save', auth, requireDB, async (req, res) => {
+  if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Teacher only' });
+  const { user_id, done, mistakes, day_log, exam_info } = req.body;
+  try {
+    await pool.query(`
+      INSERT INTO progress(user_id,done,mistakes,day_log,exam_info,last_seen)
+      VALUES($1,$2,$3,$4,$5,NOW())
+      ON CONFLICT(user_id) DO UPDATE SET
+        done=$2, mistakes=$3, day_log=$4, exam_info=$5, last_seen=NOW()
+    `, [user_id, done||[], mistakes||{}, day_log||{}, exam_info||null]);
+    res.json({ ok: true });
+  } catch(e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   initDB().catch(e => console.error('DB init error:', e.message));
