@@ -46,6 +46,7 @@ async function initDB() {
       exam_info JSONB DEFAULT NULL,
       srs JSONB DEFAULT '{}',
       lesson_progress JSONB DEFAULT '{}',
+      qta_progress JSONB DEFAULT '{}',
       mistake_log JSONB DEFAULT '[]',
       notes JSONB DEFAULT '{}',
       streak INTEGER DEFAULT 0,
@@ -86,6 +87,7 @@ async function initDB() {
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS notes JSONB DEFAULT \'{}\'').catch(()=>{});
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS streak INTEGER DEFAULT 0').catch(()=>{});
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS lesson_progress JSONB DEFAULT \'{}\'').catch(()=>{});
+  await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS qta_progress JSONB DEFAULT \'{}\'').catch(()=>{});
   console.log('✅ DB ready');
 
   // Create teacher account
@@ -167,24 +169,24 @@ app.get('/api/me', auth, requireDB, async (req, res) => {
     );
     if (!result.rows[0]) {
       await pool.query('INSERT INTO progress(user_id) VALUES($1) ON CONFLICT DO NOTHING', [req.user.id]);
-      return res.json({ done: [], mistakes: {}, day_log: {}, exam_info: null, lesson_progress: {}, email: req.user.email, role: req.user.role });
+      return res.json({ done: [], mistakes: {}, day_log: {}, exam_info: null, lesson_progress: {}, qta_progress: {}, email: req.user.email, role: req.user.role });
     }
     const p = result.rows[0];
-    res.json({ done: p.done||[], mistakes: p.mistakes||{}, day_log: p.day_log||{}, exam_info: p.exam_info, srs: p.srs||{}, mistake_log: p.mistake_log||[], notes: p.notes||{}, streak: p.streak||0, lesson_progress: p.lesson_progress||{}, last_seen: p.last_seen, email: p.email, role: p.role });
+    res.json({ done: p.done||[], mistakes: p.mistakes||{}, day_log: p.day_log||{}, exam_info: p.exam_info, srs: p.srs||{}, mistake_log: p.mistake_log||[], notes: p.notes||{}, streak: p.streak||0, lesson_progress: p.lesson_progress||{}, qta_progress: p.qta_progress||{}, last_seen: p.last_seen, email: p.email, role: p.role });
   } catch(e) {
     res.status(500).json({ error: e.message });
   }
 });
 
 app.post('/api/save', auth, requireDB, async (req, res) => {
-  const { done, mistakes, day_log, exam_info, srs, mistake_log, notes, completed_lessons, current_lesson, lesson_progress } = req.body;
+  const { done, mistakes, day_log, exam_info, srs, mistake_log, notes, completed_lessons, current_lesson, lesson_progress, qta_progress } = req.body;
   try {
     await pool.query(`
-      INSERT INTO progress(user_id,done,mistakes,day_log,exam_info,srs,mistake_log,notes,completed_lessons,current_lesson,lesson_progress,last_seen)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
+      INSERT INTO progress(user_id,done,mistakes,day_log,exam_info,srs,mistake_log,notes,completed_lessons,current_lesson,lesson_progress,qta_progress,last_seen)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
       ON CONFLICT(user_id) DO UPDATE SET
-        done=$2,mistakes=$3,day_log=$4,exam_info=$5,srs=$6,mistake_log=$7,notes=$8,completed_lessons=$9,current_lesson=$10,lesson_progress=$11,last_seen=NOW()
-    `, [req.user.id,done||[],mistakes||{},day_log||{},exam_info||null,srs||{},mistake_log||[],notes||{},completed_lessons||[],current_lesson||1,lesson_progress||{}]);
+        done=$2,mistakes=$3,day_log=$4,exam_info=$5,srs=$6,mistake_log=$7,notes=$8,completed_lessons=$9,current_lesson=$10,lesson_progress=$11,qta_progress=$12,last_seen=NOW()
+    `, [req.user.id,done||[],mistakes||{},day_log||{},exam_info||null,srs||{},mistake_log||[],notes||{},completed_lessons||[],current_lesson||1,lesson_progress||{},qta_progress||{}]);
     res.json({ ok: true });
   } catch(e) {
     res.status(500).json({ error: e.message });
@@ -210,7 +212,7 @@ app.get('/api/students', auth, requireDB, async (req, res) => {
     const result = await pool.query(`
       SELECT u.id, u.email, u.role, u.created_at,
              p.done, p.mistakes, p.day_log, p.srs, p.mistake_log, p.notes, p.last_seen,
-             p.completed_lessons, p.current_lesson, p.lesson_progress
+             p.completed_lessons, p.current_lesson, p.lesson_progress, p.qta_progress
       FROM users u
       LEFT JOIN progress p ON p.user_id=u.id
       WHERE u.role='student'
