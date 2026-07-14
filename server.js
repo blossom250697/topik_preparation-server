@@ -39,6 +39,8 @@ async function initDB() {
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id),
       done INTEGER[] DEFAULT '{}',
+      completed_lessons INTEGER[] DEFAULT '{}',
+      current_lesson INTEGER DEFAULT 1,
       mistakes JSONB DEFAULT '{}',
       day_log JSONB DEFAULT '{}',
       exam_info JSONB DEFAULT NULL,
@@ -48,6 +50,21 @@ async function initDB() {
       streak INTEGER DEFAULT 0,
       last_seen TIMESTAMPTZ DEFAULT NOW(),
       UNIQUE(user_id)
+    );
+    CREATE TABLE IF NOT EXISTS lessons (
+      id SERIAL PRIMARY KEY,
+      order_num INTEGER NOT NULL,
+      block TEXT NOT NULL,
+      title TEXT NOT NULL,
+      section TEXT DEFAULT '듣기',
+      topic TEXT DEFAULT '',
+      strategy TEXT DEFAULT '',
+      grammar JSONB DEFAULT '[]',
+      vocab JSONB DEFAULT '[]',
+      active_task JSONB DEFAULT '{}',
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE(order_num)
     );
     CREATE TABLE IF NOT EXISTS exam_results (
       id SERIAL PRIMARY KEY,
@@ -62,6 +79,8 @@ async function initDB() {
   `);
   // Add srs column if not exists (migration for existing DBs)
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS srs JSONB DEFAULT \'{}\'').catch(()=>{});
+  await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS completed_lessons INTEGER[] DEFAULT \'{}\'').catch(()=>{});
+  await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS current_lesson INTEGER DEFAULT 1').catch(()=>{});
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS mistake_log JSONB DEFAULT \'[]\'').catch(()=>{});
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS notes JSONB DEFAULT \'{}\'').catch(()=>{});
   await pool.query('ALTER TABLE progress ADD COLUMN IF NOT EXISTS streak INTEGER DEFAULT 0').catch(()=>{});
@@ -156,14 +175,14 @@ app.get('/api/me', auth, requireDB, async (req, res) => {
 });
 
 app.post('/api/save', auth, requireDB, async (req, res) => {
-  const { done, mistakes, day_log, exam_info, srs, mistake_log, notes } = req.body;
+  const { done, mistakes, day_log, exam_info, srs, mistake_log, notes, completed_lessons, current_lesson } = req.body;
   try {
     await pool.query(`
-      INSERT INTO progress(user_id,done,mistakes,day_log,exam_info,srs,mistake_log,notes,last_seen)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW())
+      INSERT INTO progress(user_id,done,mistakes,day_log,exam_info,srs,mistake_log,notes,completed_lessons,current_lesson,last_seen)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
       ON CONFLICT(user_id) DO UPDATE SET
-        done=$2, mistakes=$3, day_log=$4, exam_info=$5, srs=$6, mistake_log=$7, notes=$8, last_seen=NOW()
-    `, [req.user.id, done||[], mistakes||{}, day_log||{}, exam_info||null, srs||{}, mistake_log||[], notes||{}]);
+        done=$2,mistakes=$3,day_log=$4,exam_info=$5,srs=$6,mistake_log=$7,notes=$8,completed_lessons=$9,current_lesson=$10,last_seen=NOW()
+    `, [req.user.id,done||[],mistakes||{},day_log||{},exam_info||null,srs||{},mistake_log||[],notes||{},completed_lessons||[],current_lesson||1]);
     res.json({ ok: true });
   } catch(e) {
     res.status(500).json({ error: e.message });
