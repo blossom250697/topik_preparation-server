@@ -257,6 +257,95 @@ app.post('/api/admin/save', auth, requireDB, async (req, res) => {
   }
 });
 
+// ── AI service (optional) ──
+// ANTHROPIC_API_KEY lives ONLY here, server-side. It is never sent to, stored in,
+// or reachable from the frontend. If it isn't set, these endpoints report
+// { available:false } and the app keeps working entirely on local answer checking.
+const AI_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6';
+async function callClaude(system, userText, maxTokens){
+  const key = process.env.ANTHROPIC_API_KEY;
+  if(!key) return null;
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      max_tokens: maxTokens || 500,
+      system,
+      messages: [{ role: 'user', content: userText }],
+    }),
+  });
+  if(!resp.ok) throw new Error('Anthropic API error: ' + resp.status);
+  const data = await resp.json();
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  return text;
+}
+function parseAIJson(text){
+  if(!text) return null;
+  const cleaned = text.replace(/```json|```/g, '').trim();
+  try { return JSON.parse(cleaned); } catch(e) { return { explanation: cleaned }; }
+}
+
+const aiCache = new Map(); // simple in-memory cache: key -> response
+
+app.post('/api/ai/explain-answer', auth, async (req, res) => {
+  const { exerciseId, koreanSentence, grammarTargets, userAnswer, correctAnswer, currentLanguage } = req.body;
+  const cacheKey = `explain:${exerciseId}:${(userAnswer||'').trim().toLowerCase()}:${currentLanguage}`;
+  if (aiCache.has(cacheKey)) return res.json(aiCache.get(cacheKey));
+  if (!process.env.ANTHROPIC_API_KEY) return res.json({ available: false });
+  try {
+    const lang = currentLanguage === 'en' ? 'English' : 'Russian';
+    const system = `You are a Korean-language tutor helping a TOPIK II student understand why their answer was marked wrong. Reply in ${lang}. Respond with ONLY a JSON object: {"verdict":"correct"|"acceptable"|"almostCorrect"|"incorrect","explanation":"","correctedAnswer":"","difference":"","confidence":0.0}. Keep the explanation to 2-3 short sentences.`;
+    const userText = `Korean sentence/context: ${koreanSentence || '(none)'}\nGrammar pattern(s): ${(grammarTargets||[]).join(', ') || '(none)'}\nStudent's answer: ${userAnswer}\nExpected answer: ${correctAnswer}\nExplain concisely why the student's answer is or isn't acceptable.`;
+    const text = await callClaude(system, userText, 400);
+    const parsed = parseAIJson(text) || { explanation: 'No response from AI.' };
+    const result = { available: true, ...parsed };
+    aiCache.set(cacheKey, result);
+    res.json(result);
+  } catch(e) {
+    res.status(500).json({ available: true, error: e.message });
+  }
+});
+
+app.post('/api/ai/evaluate-translation', auth, async (req, res) => {
+  const { exerciseId, koreanSentence, userAnswer, correctAnswer, currentLanguage } = req.body;
+  const cacheKey = `translate:${exerciseId}:${(userAnswer||'').trim().toLowerCase()}:${currentLanguage}`;
+  if (aiCache.has(cacheKey)) return res.json(aiCache.get(cacheKey));
+  if (!process.env.ANTHROPIC_API_KEY) return res.json({ available: false });
+  try {
+    const lang = currentLanguage === 'en' ? 'English' : 'Russian';
+    const system = `You evaluate a student's ${lang} translation of a Korean sentence for meaning equivalence (not exact wording). Respond with ONLY JSON: {"verdict":"correct"|"acceptable"|"almostCorrect"|"incorrect","explanation":"","correctedAnswer":"","difference":"","confidence":0.0}.`;
+    const userText = `Korean: ${koreanSentence}\nReference translation: ${correctAnswer}\nStudent's translation: ${userAnswer}`;
+    const text = await callClaude(system, userText, 400);
+    const parsed = parseAIJson(text) || { explanation: 'No response from AI.' };
+    const result = { available: true, ...parsed };
+    aiCache.set(cacheKey, result);
+    res.json(result);
+  } catch(e) {
+    res.status(500).json({ available: true, error: e.message });
+  }
+});
+
+app.post('/api/ai/improve-content', auth, async (req, res) => {
+  if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Teacher only' });
+  const { koreanSentence, grammarTargets, currentLanguage } = req.body;
+  if (!process.env.ANTHROPIC_API_KEY) return res.json({ available: false });
+  try {
+    const lang = currentLanguage === 'en' ? 'English' : 'Russian';
+    const system = `You help prepare TOPIK II course content. Given a Korean sentence, propose a NATURAL (not word-for-word) ${lang} translation and a short teaching explanation. Respond with ONLY JSON: {"naturalTranslation":"","literalTranslation":"","explanation":"","acceptableAnswers":[],"difficulty":"easy"|"medium"|"hard"}.`;
+    const userText = `Korean sentence: ${koreanSentence}\nGrammar pattern(s): ${(grammarTargets||[]).join(', ')||'(none)'}`;
+    const text = await callClaude(system, userText, 500);
+    const parsed = parseAIJson(text) || {};
+    res.json({ available: true, contentStatus: 'aiGenerated', ...parsed });
+  } catch(e) {
+    res.status(500).json({ available: true, error: e.message });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   initDB().catch(e => console.error('DB init error:', e.message));
